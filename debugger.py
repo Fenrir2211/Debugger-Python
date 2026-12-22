@@ -17,6 +17,7 @@ from queue import Queue
 from types import FrameType, ModuleType
 
 
+# Хранит состояние кадра стека вызовов
 @dataclass(frozen=True)
 class FrameSnapshot:
     file: str
@@ -33,6 +34,7 @@ def short_repr(value: object) -> str:
     return result if len(result) <= 240 else result[:239] + "…"
 
 
+# Перехватывает вывод программы
 class Output(io.TextIOBase):
     encoding = "utf-8"
     errors = "strict"
@@ -40,8 +42,9 @@ class Output(io.TextIOBase):
     def __init__(self, events: Queue, kind: str):
         super().__init__()
         self.events = events
-        self.kind = kind
+        self.kind = kind  # Вид потока
 
+    # Сообщает, что поток поддерживает запись
     def writable(self) -> bool:
         return True
 
@@ -55,6 +58,7 @@ class Output(io.TextIOBase):
         return len(text)
 
 
+# Организует взаимодействие GUI и рабочего потока
 class DebugSession:
     """Команды принимает только рабочий поток, события читает GUI."""
 
@@ -63,9 +67,10 @@ class DebugSession:
         self._commands = Queue()
         worker = threading.Thread(
             target=self._work, name="Debugger", daemon=True
-        )
+        )  # Запуск рабочего потока
         worker.start()
 
+    # Передает команды рабочему потоку
     def send(self, command: str, *args) -> None:
         self._commands.put((command, args))
 
@@ -73,6 +78,7 @@ class DebugSession:
         ScriptDebugger(self._commands, self.events).serve()
 
 
+# Основную логику отладчика
 class ScriptDebugger(bdb.Bdb):
     def __init__(self, commands: Queue, events: Queue):
         super().__init__()
@@ -107,9 +113,7 @@ class ScriptDebugger(bdb.Bdb):
                 self.clear_break(filename, line)
             self.events.put(("closed", None))
 
-    def change_breakpoint(
-        self, file: str, line: int, enabled: bool | None
-    ) -> None:
+    def change_breakpoint(self, file: str, line: int, enabled: bool | None) -> None:
         try:
             filename = self.canonic(os.fspath(file))
             is_python_file = Path(filename).suffix.lower() == ".py"
@@ -143,9 +147,7 @@ class ScriptDebugger(bdb.Bdb):
                 and path.is_absolute()
                 and canonical not in self.internal_files
                 and path.is_relative_to(self.project)
-                and not any(
-                    path.is_relative_to(folder) for folder in self.library_dirs
-                )
+                and not any(path.is_relative_to(folder) for folder in self.library_dirs)
             )
         return self.user_files[filename]
 
@@ -157,8 +159,7 @@ class ScriptDebugger(bdb.Bdb):
             frame.f_code.co_filename
         ):
             super().trace_dispatch(frame, event, arg)
-        # bdb может отказаться трассировать новый кадр без точек. Сохраняем
-        # события, чтобы принимать команды даже при пустом списке точек.
+
         return self.trace_dispatch
 
     def handle_command(self, command: str, args: tuple) -> None:
@@ -171,7 +172,6 @@ class ScriptDebugger(bdb.Bdb):
 
     def user_line(self, frame: FrameType) -> None:
         stack, _ = self.get_stack(frame, None)
-        # Во внешний поток уходят только строки и числа, без живых кадров.
         snapshots = tuple(
             FrameSnapshot(
                 self.canonic(item.f_code.co_filename),
@@ -217,9 +217,7 @@ class ScriptDebugger(bdb.Bdb):
             self.project = Path(filename).parent
             self.user_files.clear()
             with tokenize.open(filename) as source:
-                code = compile(
-                    source.read(), filename, "exec", dont_inherit=True
-                )
+                code = compile(source.read(), filename, "exec", dont_inherit=True)
             script = ModuleType("__main__")
             script.__file__ = filename
             script.__dict__["__cached__"] = None
@@ -243,9 +241,7 @@ class ScriptDebugger(bdb.Bdb):
             script_traceback = error.__traceback__
             if script_traceback is not None:
                 script_traceback = script_traceback.tb_next
-            details = traceback.format_exception(
-                type(error), error, script_traceback
-            )
+            details = traceback.format_exception(type(error), error, script_traceback)
             self.events.put(("error", "".join(details)))
         finally:
             sys.settrace(previous_trace)
@@ -258,9 +254,7 @@ class ScriptDebugger(bdb.Bdb):
                     continue
                 if isinstance(module, ModuleType):
                     location = vars(module).get("__file__")
-                    if isinstance(location, str) and self.is_user_file(
-                        location
-                    ):
+                    if isinstance(location, str) and self.is_user_file(location):
                         modules.pop(name, None)
                         if name in previous_modules:
                             modules[name] = previous_modules[name]
